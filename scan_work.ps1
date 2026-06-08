@@ -7,13 +7,13 @@ $PSDefaultParameterValues['Out-File:Encoding'] = 'utf8'
 
 # 設定你的專案根目錄 (支援多個，請以陣列格式填寫)
 $ProjectRoots = @(
-    "D:\folderA",
-    "D:\folderB"
+    "D:\Github_igs",
+    "D:\Github_igs_my"
 )
 
 # 設定你的所有分身 (用 | 隔開，不需反斜線)
 # 例如：搜尋名字有 "John" 或 "Wei" 或 Email 有 "company"
-$MyIdentities = "<github_user_name>"
+$MyIdentities = "shiangenhuang"
 
 # 設定要掃描的日期 (留空代表今天，格式例如: "2024-05-01")
 $TargetDate = ""
@@ -164,4 +164,99 @@ Write-Host $logOutput
 Write-Host "🎉 呼叫 Agent 生成工作日誌...請稍等..." -ForegroundColor Green
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-agent run "生成工作日誌" -f "$ScriptDir\Skill.md" -f "$ScriptDir\scan_work.txt"
+opencode run "生成工作日誌, 完成後將結果寫入 $ScriptDir\scan_work_result.txt (純文字格式)" -f "$ScriptDir\Skill.md" -f "$ScriptDir\scan_work.txt"
+
+# 等待 Agent 產出結果後，解析純文字格式並寫入 time_tracker.html
+$resultFile = "$ScriptDir\scan_work_result.txt"
+if (Test-Path $resultFile) {
+    Write-Host "`n📋 scan_work_result.txt 內容：" -ForegroundColor Cyan
+    Write-Host "========================================" -ForegroundColor Cyan
+    Get-Content $resultFile -Encoding utf8 | ForEach-Object { Write-Host $_ }
+    Write-Host "========================================" -ForegroundColor Cyan
+    Write-Host ""
+    $lines = Get-Content $resultFile -Encoding utf8
+    $samples = @()
+    $currentCat = $null
+    $currentItems = @()
+    $currentReason = $null
+    $currentOutput = $null
+
+    foreach ($line in $lines) {
+        $trimmed = $line.Trim()
+        if (-not $trimmed) { continue }
+
+        # 匹配分類標題: [xxx] 或 [xxx] yyy
+        if ($trimmed -match '^\[.+\]' -and $trimmed -notmatch '^- ') {
+            if ($currentCat) {
+                $itemsJs = ($currentItems -join ",`n    ")
+                $samples += "  { cat: '$currentCat', items: [`n    $itemsJs`n  ]}"
+            }
+            $currentCat = $trimmed -replace "'", "\'"
+            $currentItems = @()
+            continue
+        }
+
+        # 匹配新格式項目: - 事由：xxx
+        if ($trimmed -match '^-\s+事由：(.+)$') {
+            # 事由行：開始一個新項目，暫存事由名稱
+            $currentReason = $Matches[1] -replace "'", "\'"
+            continue
+        }
+
+        # 匹配產出行: 產出：xxx
+        if ($trimmed -match '^產出：(.+)$') {
+            $currentOutput = $Matches[1] -replace "'", "\'"
+            continue
+        }
+
+        # 匹配時數行: 時數：Xh
+        if ($trimmed -match '^時數：([\d.]+)\s*h') {
+            $hours = $Matches[1]
+            $reason = $currentReason
+            $output = $currentOutput
+            if (-not $reason) { $reason = $output }
+            if (-not $output) { $output = "$reason 100%" }
+            $currentItems += "{ reason: '$reason', output: '$output', commits: 1, hours: $hours }"
+            $currentReason = $null
+            $currentOutput = $null
+            continue
+        }
+
+        # 向下相容舊格式: - 名稱 數字h
+        if ($trimmed -match '^-\s+(.+?)\s+([\d.]+)\s*h\s*$') {
+            $name = $Matches[1] -replace "'", "\'"
+            $hours = $Matches[2]
+            $currentItems += "{ reason: '$name', output: '$name 100%', commits: 1, hours: $hours }"
+        }
+        elseif ($trimmed -match '^- (.+)$') {
+            $name = $Matches[1] -replace "'", "\'"
+            $currentItems += "{ reason: '$name', output: '$name 100%', commits: 1, hours: 0 }"
+        }
+    }
+    # 最後一組
+    if ($currentCat) {
+        $itemsJs = ($currentItems -join ",`n    ")
+        $samples += "  { cat: '$currentCat', items: [`n    $itemsJs`n  ]}"
+    }
+
+    if ($samples.Count -gt 0) {
+        $samplesJs = "const SAMPLES = [`n" + ($samples -join ",`n") + "`n];"
+        $newBlock = "// __SAMPLES_START__`n$samplesJs`n// __SAMPLES_END__"
+
+        $htmlPath = "$ScriptDir\time_tracker.html"
+        $htmlContent = [System.IO.File]::ReadAllText($htmlPath, [System.Text.Encoding]::UTF8)
+        $pattern = '(?s)// __SAMPLES_START__.*?// __SAMPLES_END__'
+        $htmlContent = [regex]::Replace($htmlContent, $pattern, $newBlock)
+        [System.IO.File]::WriteAllText($htmlPath, $htmlContent, (New-Object System.Text.UTF8Encoding($true)))
+
+        Write-Host "✅ 已將結果寫入 time_tracker.html" -ForegroundColor Green
+        Start-Process $htmlPath
+        Write-Host "🌐 已開啟瀏覽器" -ForegroundColor Green
+    }
+    else {
+        Write-Host "⚠️ 無法解析 scan_work_result.txt，請手動檢查" -ForegroundColor Yellow
+    }
+}
+else {
+    Write-Host "⚠️ 找不到 scan_work_result.txt，Agent 可能尚未產出結果" -ForegroundColor Yellow
+}

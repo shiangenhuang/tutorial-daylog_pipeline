@@ -1,0 +1,250 @@
+﻿<!DOCTYPE html>
+<html lang="zh-TW">
+<head><meta charset="UTF-8"><title>時數計算器</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'Noto Sans TC',sans-serif;padding:1.5rem;max-width:700px;margin:0 auto;background:#fafafa}
+h2{margin-bottom:0.5rem}
+#total{font-size:1.4em;font-weight:bold;margin:0.8rem 0;padding:0.5rem;background:#e8f5e9;border-radius:4px}
+.cat-title{font-weight:bold;margin-top:1rem;margin-bottom:0.3rem;font-size:1.05em;color:#333}
+.item-row{padding:0.4rem 0;margin-left:0.5rem;border-bottom:1px solid #eee}
+.item-header{display:flex;align-items:center;gap:0.4rem}
+.item-text{flex:1;font-size:0.95em}
+.item-text .reason{color:#333}
+.item-text .output{color:#555;font-size:0.9em;margin-left:1rem;display:block}
+.hour-ctrl{display:flex;align-items:center;gap:0.2rem}
+.hour-ctrl button{width:26px;height:26px;border:1px solid #ccc;background:#fff;border-radius:3px;cursor:pointer;font-size:1em;line-height:1}
+.hour-ctrl button:hover{background:#e0e0e0}
+.hour-val{min-width:3rem;text-align:center;font-weight:bold;font-size:0.95em}
+#text-output{width:100%;min-height:220px;font-family:monospace;font-size:14px;border:1px solid #999;padding:0.5rem;background:#fff;white-space:pre;margin-top:0.5rem;resize:vertical;line-height:1.6}
+.copy-btn{margin-top:0.5rem;padding:0.4rem 1rem;cursor:pointer;border:1px solid #999;background:#fff;border-radius:3px}
+.copy-btn:hover{background:#e0e0e0}
+#import-section{margin-top:1.5rem;border-top:1px solid #ddd;padding-top:1rem}
+#importArea{width:100%;height:150px;font-family:monospace;font-size:13px;border:1px solid #999;padding:0.5rem;margin-top:0.5rem}
+</style>
+</head>
+<body>
+<h2>時數計算器</h2>
+<div id="total">總時數：0h</div>
+<div id="content"></div>
+
+<h3 style="margin-top:1.5rem;">純文字編輯（可直接修改，會同步上方）</h3>
+<textarea id="text-output" oninput="syncFromText()"></textarea>
+<button class="copy-btn" onclick="copyText()">📋 複製到剪貼簿</button>
+
+<div id="import-section">
+<details>
+<summary style="cursor:pointer;font-weight:bold;">匯入資料</summary>
+<textarea id="importArea" placeholder="貼上純文字格式：
+[遊戲] 織毛線
+- 事由：[織毛線] 斷線重連機制開發
+  產出：完成資料結構設計 100%
+  時數：2h
+
+[Infra]
+- 事由：[Infra] 建置測試環境
+  產出：iOS Audio crash 測試環境完成 100%
+  時數：3h"></textarea>
+<button class="copy-btn" onclick="importData()">匯入</button>
+<span id="importMsg" style="margin-left:0.5rem;font-size:0.85em;color:#666;"></span>
+</details>
+</div>
+
+<script>
+// __SAMPLES_START__
+const SAMPLES = [
+  { cat: '[遊戲] partygo', items: [
+    { reason: '[partygo] 回復誤合併的 Pull Request', output: '成功回復 PR #3 的誤合併 100%', commits: 1, hours: 0.5 }
+  ]},
+  { cat: '[其他]', items: [
+    { reason: '[其他] 參與教育訓練', output: '新人報告會議出席完成 100%；新人 redmine 帳號問題排除完成 100%', commits: 1, hours: 1 },
+    { reason: '[其他] 流程改善', output: '工作日誌依要求格式調整 100%', commits: 1, hours: 0.5 }
+  ]},
+  { cat: '[流程改善]', items: [
+    { reason: '[daylog] 日誌結構調整', output: '日誌結構修改符合規範 100%', commits: 1, hours: 0.5 }
+  ]},
+  { cat: '[CI/CD]', items: [
+    { reason: '[CI/CD] 主動式品質檢驗策略規劃', output: '現狀經驗蒐集 100%', commits: 1, hours: 0.5 }
+  ]}
+];
+// __SAMPLES_END__
+
+let data = []; // [{cat, items: [{reason, output, hours}]}]
+
+function init() {
+  data = SAMPLES.map(s => ({
+    cat: s.cat,
+    items: s.items.map(it => ({ reason: it.reason || it.name || '', output: it.output || '', hours: it.hours }))
+  }));
+  render();
+}
+
+function renderControls() {
+  const contentEl = document.getElementById('content');
+  let html = '';
+  for (let ci = 0; ci < data.length; ci++) {
+    const cat = data[ci];
+    html += `<div class="cat-title">${cat.cat}</div>`;
+    for (let ii = 0; ii < cat.items.length; ii++) {
+      const it = cat.items[ii];
+      html += `<div class="item-row">
+        <div class="item-header">
+          <div class="item-text">
+            <span class="reason">- 事由：${it.reason}</span>
+            <span class="output">產出：${it.output}</span>
+          </div>
+          <div class="hour-ctrl">
+            <button onclick="adj(${ci},${ii},-0.5)">−</button>
+            <span class="hour-val">${it.hours}h</span>
+            <button onclick="adj(${ci},${ii},0.5)">+</button>
+          </div>
+        </div>
+      </div>`;
+    }
+  }
+  contentEl.innerHTML = html;
+}
+
+function updateTotal() {
+  let total = 0;
+  for (const cat of data) {
+    for (const it of cat.items) {
+      total += it.hours;
+    }
+  }
+  document.getElementById('total').textContent = `總時數：${total}h`;
+}
+
+function render() {
+  renderControls();
+  updateTotal();
+  updateTextOutput();
+}
+
+function adj(ci, ii, delta) {
+  const item = data[ci].items[ii];
+  item.hours = Math.max(0, +(item.hours + delta).toFixed(1));
+  render();
+}
+
+function updateTextOutput() {
+  let lines = [];
+  for (const cat of data) {
+    lines.push(cat.cat);
+    for (const it of cat.items) {
+      lines.push(`- 事由：${it.reason}`);
+      lines.push(`  產出：${it.output}`);
+      lines.push(`  時數：${it.hours}h`);
+    }
+    lines.push('');
+  }
+  const el = document.getElementById('text-output');
+  if (document.activeElement !== el) {
+    el.value = lines.join('\n');
+  }
+}
+
+let syncTimer = null;
+function syncFromText() {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => {
+    const text = document.getElementById('text-output').value;
+    const parsed = parsePlainText(text);
+    if (parsed.length > 0) {
+      data = parsed;
+      renderControls();
+      updateTotal();
+    }
+  }, 300);
+}
+
+function copyText() {
+  const text = document.getElementById('text-output').value;
+  if (navigator.clipboard) {
+    navigator.clipboard.writeText(text).then(() => {
+      const btn = document.querySelector('.copy-btn');
+      btn.textContent = '✅ 已複製';
+      setTimeout(() => btn.textContent = '📋 複製到剪貼簿', 1500);
+    });
+  }
+}
+
+function parsePlainText(text) {
+  const lines = text.split('\n');
+  const result = [];
+  let current = null;
+  let pendingReason = '';
+  let pendingOutput = '';
+
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+
+    // 分類標題: [xxx] 或 [xxx] yyy
+    if (/^\[.+\]/.test(line) && !line.startsWith('- ')) {
+      if (current) result.push(current);
+      current = { cat: line, items: [] };
+      pendingReason = '';
+      pendingOutput = '';
+      continue;
+    }
+
+    // 新格式: - 事由：xxx
+    const reasonMatch = line.match(/^-\s*事由：(.+)$/);
+    if (reasonMatch) {
+      pendingReason = reasonMatch[1];
+      pendingOutput = '';
+      continue;
+    }
+
+    // 新格式: 產出：xxx
+    const outputMatch = line.match(/^產出：(.+)$/);
+    if (outputMatch) {
+      pendingOutput = outputMatch[1];
+      continue;
+    }
+
+    // 新格式: 時數：Xh
+    const hoursMatch = line.match(/^時數：([\d.]+)\s*h/);
+    if (hoursMatch && current && pendingReason) {
+      current.items.push({ reason: pendingReason, output: pendingOutput, hours: parseFloat(hoursMatch[1]) });
+      pendingReason = '';
+      pendingOutput = '';
+      continue;
+    }
+
+    // 舊格式向下相容: - 名稱 數字h
+    const oldMatch = line.match(/^-\s+(.+?)\s+([\d.]+)\s*h\s*$/i);
+    if (oldMatch && current) {
+      current.items.push({ reason: oldMatch[1], output: oldMatch[1] + ' 100%', hours: parseFloat(oldMatch[2]) });
+      continue;
+    }
+    if (line.startsWith('- ') && current) {
+      const name = line.slice(2).trim();
+      current.items.push({ reason: name, output: name + ' 100%', hours: 0 });
+    }
+  }
+  if (current) result.push(current);
+  return result;
+}
+
+function importData() {
+  const raw = document.getElementById('importArea').value.trim();
+  const msg = document.getElementById('importMsg');
+  if (!raw) { msg.textContent = '請貼上資料'; msg.style.color = '#c00'; return; }
+  const parsed = parsePlainText(raw);
+  if (parsed.length > 0) {
+    data = parsed;
+    render();
+    msg.textContent = `已匯入 ${parsed.length} 筆分類`;
+    msg.style.color = '#090';
+  } else {
+    msg.textContent = '解析失敗，請確認格式';
+    msg.style.color = '#c00';
+  }
+}
+
+init();
+</script>
+</body>
+</html>
